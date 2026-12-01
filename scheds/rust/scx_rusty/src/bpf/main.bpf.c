@@ -287,9 +287,17 @@ static struct task_ctx *lookup_task_ctx_mask(struct task_struct *p, struct bpf_c
 
 static dom_ptr task_domain(struct task_ctx *taskc)
 {
-	dom_ptr domc = taskc->domc;
+	/*
+	 * scx_rusty reopens the scheduler after a kernel restart.  Existing
+	 * task contexts survive that restart, but the domain map and its
+	 * arena objects are rebuilt, so taskc->domc can point at stale
+	 * memory.  Resolve the current domain from target_dom instead and
+	 * refresh the cached pointer.
+	 */
+	dom_ptr domc = try_lookup_dom_ctx(taskc->target_dom);
 
-	cast_kern(domc);
+	if (domc)
+		taskc->domc = domc;
 
 	return domc;
 }

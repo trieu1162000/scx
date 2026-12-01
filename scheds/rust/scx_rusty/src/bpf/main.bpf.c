@@ -294,10 +294,19 @@ static dom_ptr task_domain(struct task_ctx *taskc)
 	 * memory.  Resolve the current domain from target_dom instead and
 	 * refresh the cached pointer.
 	 */
+	dom_ptr old_domc = taskc->domc;
 	dom_ptr domc = try_lookup_dom_ctx(taskc->target_dom);
 
-	if (domc)
+	if (domc) {
+		/*
+		 * A restarted scheduler starts with empty per-domain duty
+		 * cycle buckets.  Do not let a stale runnable flag decrement
+		 * a replacement domain that never counted this task.
+		 */
+		if (old_domc != domc)
+			taskc->runnable = false;
 		taskc->domc = domc;
+	}
 
 	return domc;
 }
@@ -1567,6 +1576,7 @@ void BPF_STRUCT_OPS(rusty_quiescent, struct task_struct *p, u64 deq_flags)
 {
 	u64 now = scx_bpf_now(), interval;
 	struct task_ctx *taskc;
+	bool was_runnable;
 	dom_ptr domc;
 
 	if (!(taskc = lookup_task_ctx(p)))
@@ -1575,8 +1585,10 @@ void BPF_STRUCT_OPS(rusty_quiescent, struct task_struct *p, u64 deq_flags)
 	if (!(domc = task_domain(taskc)))
 		return;
 
+	was_runnable = taskc->runnable;
 	task_load_adj(taskc, now, false);
-	dom_dcycle_adj(domc, taskc->weight, now, false);
+	if (was_runnable)
+		dom_dcycle_adj(domc, taskc->weight, now, false);
 
 	if (fifo_sched)
 		return;

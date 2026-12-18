@@ -1081,9 +1081,11 @@ impl<'a> Scheduler<'a> {
             PowerProfile::Balanced { .. } => self.set_power_profile(LAVD_PM_BALANCED),
             PowerProfile::Powersave => self.set_power_profile(LAVD_PM_POWERSAVE),
             PowerProfile::Unknown => {
-                // We don't know how to handle an unknown energy profile,
-                // so we just give up updating the profile from now on.
-                return (false, profile);
+                // ppd may be restarting or the sysfs fallback may not
+                // identify the profile. Keep the current mode and poll
+                // again; giving up here would leave --autopower dead for
+                // the rest of the run even after the reading becomes known.
+                return (true, prev_profile);
             }
         };
 

@@ -179,7 +179,7 @@ static struct cpu_ctx *find_victim_cpu(const struct cpumask *cpumask,
 	switch(v) {
 	case 2:	/* two candidates */
 		victim_cpu = can_x_kick_y(&prm_cpus[0], &prm_cpus[1]) ?
-				&prm_cpus[0] : &prm_cpus[1];
+				&prm_cpus[1] : &prm_cpus[0];
 		goto bingo_out;
 	case 1:	/* one candidate */
 		victim_cpu = &prm_cpus[0];

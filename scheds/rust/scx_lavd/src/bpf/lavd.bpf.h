@@ -273,6 +273,7 @@ struct task_ctx {
 	/* --- per-CPU warmth (cache/TLB state) --- */
 	u64	last_stopping_clk;	/* when cpu_heat was last integrated (task stopped) */
 	u16	cpu_heat;		/* residence-integrated heat for cpu_id [0, LAVD_SCALE] */
+	s32	futex_op;		/* futex op in futex V1 tracepoint fallback */
 } __attribute__((aligned(CACHELINE_SIZE)));
 
 /*
@@ -410,7 +411,6 @@ struct cpu_ctx {
 	u8		is_online;	/* is this CPU online? */
 	u8		__pad0[2];
 	volatile u32	ovrflw_cap;	/* effective_capacity counted in the overflow set */
-	volatile s32	futex_op;	/* futex op in futex V1 */
 
 	/* --- cacheline 1 boundary (64 bytes): write accumulators --- */
 	/*

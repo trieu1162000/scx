@@ -14,70 +14,66 @@
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
 
-static void __inc_futex_boost(struct cpu_ctx *cpuc)
+static void __inc_futex_boost(task_ctx *taskc)
 {
-	struct task_struct *p = bpf_get_current_task_btf();
-	task_ctx *taskc;
+	struct cpu_ctx *cpuc = get_cpu_ctx();
 
-	/*
-	 * These hooks are system-wide, so they also fire for RT and DL
-	 * tasks, which sched_ext never runs and so never boosts.
-	 */
-	if (rt_or_dl_task(p))
-		return;
-
-	taskc = find_task_ctx(p);
-
-	if (taskc) {
-		if (!cpuc)
-			cpuc = get_cpu_ctx();
-
-		if (cpuc) {
-			set_task_flag(taskc, LAVD_FLAG_FUTEX_BOOST);
-			cpuc->flags = taskc->flags;
-		}
+	if (cpuc) {
+		set_task_flag(taskc, LAVD_FLAG_FUTEX_BOOST);
+		cpuc->flags = taskc->flags;
 	}
-	/*
-	 * If taskc is null, the task is not under sched_ext so ignore the error.
-	 */
 }
 
-static void __dec_futex_boost(struct cpu_ctx *cpuc)
+static void __dec_futex_boost(task_ctx *taskc)
 {
-	struct task_struct *p = bpf_get_current_task_btf();
-	task_ctx *taskc;
-
-	/*
-	 * These hooks are system-wide, so they also fire for RT and DL
-	 * tasks, which sched_ext never runs and so never boosts.
-	 */
-	if (rt_or_dl_task(p))
-		return;
-
-	taskc = find_task_ctx(p);
-
-	if (taskc && test_task_flag(taskc, LAVD_FLAG_FUTEX_BOOST)) {
-		if (!cpuc)
-			cpuc = get_cpu_ctx();
+	if (test_task_flag(taskc, LAVD_FLAG_FUTEX_BOOST)) {
+		struct cpu_ctx *cpuc = get_cpu_ctx();
 
 		if (cpuc) {
 			reset_task_flag(taskc, LAVD_FLAG_FUTEX_BOOST);
 			cpuc->flags = taskc->flags;
 		}
 	}
-	/*
-	 * If taskc is null, the task is not under sched_ext so ignore the error.
-	 */
 }
 
 static void inc_futex_boost(void)
 {
-	__inc_futex_boost(NULL);
+	struct task_struct *p = bpf_get_current_task_btf();
+	task_ctx *taskc;
+
+	/*
+	 * These hooks are system-wide, so they also fire for RT and DL
+	 * tasks, which sched_ext never runs and so never boosts.
+	 */
+	if (rt_or_dl_task(p))
+		return;
+
+	/*
+	 * If taskc is null, the task is not under sched_ext so ignore the error.
+	 */
+	taskc = find_task_ctx(p);
+	if (taskc)
+		__inc_futex_boost(taskc);
 }
 
 static void dec_futex_boost(void)
 {
-	__dec_futex_boost(NULL);
+	struct task_struct *p = bpf_get_current_task_btf();
+	task_ctx *taskc;
+
+	/*
+	 * These hooks are system-wide, so they also fire for RT and DL
+	 * tasks, which sched_ext never runs and so never boosts.
+	 */
+	if (rt_or_dl_task(p))
+		return;
+
+	/*
+	 * If taskc is null, the task is not under sched_ext so ignore the error.
+	 */
+	taskc = find_task_ctx(p);
+	if (taskc)
+		__dec_futex_boost(taskc);
 }
 
 __hidden
@@ -300,52 +296,64 @@ struct tp_syscall_exit {
 SEC("?tracepoint/syscalls/sys_enter_futex")
 int rtp_sys_enter_futex(struct tp_syscall_enter_futex *ctx)
 {
-	struct cpu_ctx *cpuc = get_cpu_ctx();
+	struct task_struct *p = bpf_get_current_task_btf();
+	task_ctx *taskc;
 
-	if (cpuc)
-		cpuc->futex_op = ctx->op;
+	if (rt_or_dl_task(p))
+		return 0;
+
+	taskc = find_task_ctx(p);
+	if (taskc)
+		taskc->futex_op = ctx->op;
 	return 0;
 }
 
 SEC("?tracepoint/syscalls/sys_exit_futex")
 int rtp_sys_exit_futex(struct tp_syscall_exit *ctx)
 {
-	struct cpu_ctx *cpuc;
-	int cmd;
+	struct task_struct *p = bpf_get_current_task_btf();
+	task_ctx *taskc;
+	int op, cmd;
 
-	if (ctx->ret < 0)
+	if (rt_or_dl_task(p))
 		return 0;
 
-	cpuc = get_cpu_ctx();
-	if (!cpuc)
+	taskc = find_task_ctx(p);
+	if (!taskc)
 		return 0;
 
-	cmd = cpuc->futex_op & FUTEX_CMD_MASK;
+	op = taskc->futex_op;
+	taskc->futex_op = LAVD_FUTEX_OP_INVALID;
+
+	if (ctx->ret < 0 || op == LAVD_FUTEX_OP_INVALID)
+		return 0;
+
+	cmd = op & FUTEX_CMD_MASK;
 	switch (cmd) {
 	case FUTEX_WAIT:
 	case FUTEX_WAIT_BITSET:
 	case FUTEX_WAIT_REQUEUE_PI:
 		if (ctx->ret == 0) /* 0 for wait success */
-			__inc_futex_boost(cpuc);
+			__inc_futex_boost(taskc);
 		return 0;
 
 	case FUTEX_WAKE:
 	case FUTEX_WAKE_BITSET:
 	case FUTEX_WAKE_OP:
 		if (ctx->ret > 0) /* the number of waiters that were woken up */
-			__dec_futex_boost(cpuc);
+			__dec_futex_boost(taskc);
 		return 0;
 
 	case FUTEX_LOCK_PI:
 	case FUTEX_LOCK_PI2:
 	case FUTEX_TRYLOCK_PI:
 		if (ctx->ret == 0) /* 0 for successful locking */
-			__inc_futex_boost(cpuc);
+			__inc_futex_boost(taskc);
 		return 0;
 
 	case FUTEX_UNLOCK_PI:
 		if (ctx->ret == 0) /* 0 for successful unlocking */
-			__dec_futex_boost(cpuc);
+			__dec_futex_boost(taskc);
 		return 0;
 	}
 

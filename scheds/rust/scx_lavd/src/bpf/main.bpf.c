@@ -2411,6 +2411,7 @@ s32 BPF_STRUCT_OPS_SLEEPABLE(lavd_init_task, struct task_struct *p,
 	taskc->suggested_cpu_id = scx_bpf_task_cpu(p);
 	taskc->pinned_cpu_id = -ENOENT;
 	taskc->pinned_demand = 0;
+	taskc->futex_op = LAVD_FUTEX_OP_INVALID;
 	WRITE_ONCE(taskc->queued_in_cpdom_id, LAVD_CPDOM_MAX_NR);
 	WRITE_ONCE(taskc->queued_on_cpu_id, -1);
 	taskc->pid = p->pid;
@@ -2703,7 +2704,6 @@ static s32 init_per_cpu_ctx(u64 now)
 		cpuc->turbo_core = cpu_turbo[cpu];
 		cpuc->min_perf_cri = LAVD_SCALE;
 		cpuc->max_freq = LAVD_SCALE;
-		cpuc->futex_op = LAVD_FUTEX_OP_INVALID;
 		/*
 		 * Sample initial clock baselines. This runs at scheduler
 		 * load time (lavd_init), not from a scheduling callback, so
